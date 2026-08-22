@@ -84,25 +84,25 @@ app.get("/tasks/:id", (req, res) => {
 
 // CREATE task
 app.post("/tasks", (req, res) => {
+    const { title } = req.body || {};
 
-    const { title } = req.body;
-
-    if (!title || title.trim() === "") {
+    if (!title || typeof title !== "string" || title.trim() === "") {
         return res.status(400).json({
             error: "Title is required"
         });
     }
 
+    const trimmedTitle = title.trim();
+    const stmt = db.prepare("INSERT INTO tasks (title, done) VALUES (?, ?)");
+    const info = stmt.run(trimmedTitle, 0);
+
     const newTask = {
-        id: tasks.length ? tasks[tasks.length - 1].id + 1 : 1,
-        title,
+        id: Number(info.lastInsertRowid),
+        title: trimmedTitle,
         done: false
     };
 
-    tasks.push(newTask);
-
     res.status(201).json(newTask);
-
 });
 
 // UPDATE task
