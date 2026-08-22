@@ -105,57 +105,76 @@ app.post("/tasks", (req, res) => {
     res.status(201).json(newTask);
 });
 
+// GET stats (computed via SQL aggregates)
+app.get("/stats", (req, res) => {
+    const totalRow = db.prepare("SELECT COUNT(*) AS total FROM tasks").get();
+    const completedRow = db.prepare("SELECT COUNT(*) AS completed FROM tasks WHERE done = 1").get();
+    const pendingRow = db.prepare("SELECT COUNT(*) AS pending FROM tasks WHERE done = 0").get();
+
+    res.json({
+        total: totalRow.total,
+        completed: completedRow.completed,
+        pending: pendingRow.pending
+    });
+});
+
 // UPDATE task
 app.put("/tasks/:id", (req, res) => {
-
     const id = Number(req.params.id);
 
-    const task = tasks.find(task => task.id === id);
+    if (isNaN(id)) {
+        return res.status(404).json({
+            error: `Task ${req.params.id} not found`
+        });
+    }
 
-    if (!task) {
+    const existing = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+
+    if (!existing) {
         return res.status(404).json({
             error: `Task ${id} not found`
         });
     }
 
-    const { title, done } = req.body;
+    const { title, done } = req.body || {};
 
     if (title !== undefined) {
-
-        if (title.trim() === "") {
+        if (typeof title !== "string" || title.trim() === "") {
             return res.status(400).json({
                 error: "Title cannot be empty"
             });
         }
-
-        task.title = title;
     }
 
-    if (done !== undefined) {
-        task.done = done;
-    }
+    const updatedTitle = title !== undefined ? title.trim() : existing.title;
+    const updatedDone = done !== undefined ? (done ? 1 : 0) : existing.done;
 
-    res.json(task);
+    db.prepare("UPDATE tasks SET title = ?, done = ? WHERE id = ?").run(updatedTitle, updatedDone, id);
 
+    const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    res.json(formatTask(updated));
 });
 
 // DELETE task
 app.delete("/tasks/:id", (req, res) => {
-
     const id = Number(req.params.id);
 
-    const index = tasks.findIndex(task => task.id === id);
+    if (isNaN(id)) {
+        return res.status(404).json({
+            error: `Task ${req.params.id} not found`
+        });
+    }
 
-    if (index === -1) {
+    const stmt = db.prepare("DELETE FROM tasks WHERE id = ?");
+    const info = stmt.run(id);
+
+    if (info.changes === 0) {
         return res.status(404).json({
             error: `Task ${id} not found`
         });
     }
 
-    tasks.splice(index, 1);
-
     res.status(204).send();
-
 });
 
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
