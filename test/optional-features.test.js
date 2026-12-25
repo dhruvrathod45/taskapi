@@ -5,10 +5,10 @@ const os = require("os");
 const path = require("path");
 
 const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "task-api-optional-test-"));
-process.env.TASK_DB_PATH = path.join(testDirectory, "tasks.db");
+process.env.DB_PATH = path.join(testDirectory, "tasks.db");
 
 const app = require("../app");
-const { db } = require("../database");
+const { db } = require("../db");
 
 test.after(() => {
     db.close();
@@ -48,6 +48,7 @@ test("optional task search, completion filter, sort, and stats use the database"
     assert.deepEqual(await response.json(), {
         total: 5,
         completed: 1,
+        pending: 4,
         remaining: 4
     });
 });
