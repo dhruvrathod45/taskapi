@@ -3,7 +3,7 @@
   "info": {
     "title": "Task API",
     "version": "1.0.0",
-    "description": "Simple CRUD API for managing tasks"
+    "description": "SQLite-backed CRUD API for managing tasks."
   },
   "servers": [
     {
@@ -11,82 +11,208 @@
     }
   ],
   "paths": {
-    "/tasks": {
+    "/": {
       "get": {
-        "summary": "Get all tasks",
+        "summary": "Get API information",
         "responses": {
           "200": {
-            "description": "List of tasks"
+            "description": "API name, version, and endpoint list."
           }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "API health status."
+          }
+        }
+      }
+    },
+    "/tasks": {
+      "get": {
+        "summary": "List tasks",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": { "type": "string" },
+            "description": "Filter titles using a SQL LIKE match."
+          },
+          {
+            "name": "done",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false", "1", "0"]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["title", "asc", "desc"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of task records.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/Task" }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       },
       "post": {
         "summary": "Create a task",
         "requestBody": {
-          "required": true
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["title"],
+                "properties": {
+                  "title": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
         },
         "responses": {
           "201": {
-            "description": "Task created"
-          }
+            "description": "Task created.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Task" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" }
         }
       }
     },
     "/tasks/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": { "type": "integer" }
+        }
+      ],
       "get": {
         "summary": "Get task by ID",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
         "responses": {
           "200": {
-            "description": "Task found"
+            "description": "Task found.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Task" }
+              }
+            }
           },
-          "404": {
-            "description": "Task not found"
-          }
+          "404": { "$ref": "#/components/responses/NotFound" }
         }
       },
       "put": {
-        "summary": "Update task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer"
+        "summary": "Update task fields",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string", "minLength": 1 },
+                  "done": { "type": "boolean" }
+                }
+              }
             }
           }
-        ],
+        },
         "responses": {
           "200": {
-            "description": "Updated"
-          }
+            "description": "Updated task.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Task" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
         }
       },
       "delete": {
-        "summary": "Delete task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer"
+        "summary": "Delete a task",
+        "responses": {
+          "204": { "description": "Task deleted with no response body." },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/stats": {
+      "get": {
+        "summary": "Get task counts",
+        "responses": {
+          "200": {
+            "description": "Total, completed, pending, and remaining task counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["total", "completed", "pending", "remaining"],
+                  "properties": {
+                    "total": { "type": "integer" },
+                    "completed": { "type": "integer" },
+                    "pending": { "type": "integer" },
+                    "remaining": { "type": "integer" }
+                  }
+                }
+              }
             }
           }
-        ],
-        "responses": {
-          "204": {
-            "description": "Deleted"
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Task": {
+        "type": "object",
+        "required": ["id", "title", "done"],
+        "properties": {
+          "id": { "type": "integer" },
+          "title": { "type": "string" },
+          "done": { "type": "boolean" }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid request data."
+      },
+      "NotFound": {
+        "description": "Task not found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": { "type": "string", "example": "Task 999 not found" }
+              }
+            }
           }
         }
       }

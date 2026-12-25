@@ -6,10 +6,10 @@ const fs = require("fs");
 
 const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "task-api-test-"));
 const testDatabase = path.join(testDirectory, "tasks.db");
-process.env.TASK_DB_PATH = testDatabase;
+process.env.DB_PATH = testDatabase;
 
 const app = require("../app");
-const { db } = require("../database");
+const { db } = require("../db");
 
 test("initialization seeds exactly three tasks", () => {
     const count = db.prepare("SELECT COUNT(*) AS count FROM tasks").get();
@@ -44,7 +44,7 @@ test("database-backed CRUD endpoints work", async (t) => {
 
     response = await fetch(`${baseUrl}/tasks/999`);
     assert.equal(response.status, 404);
-    assert.deepEqual(await response.json(), { error: "Task not found" });
+    assert.deepEqual(await response.json(), { error: "Task 999 not found" });
 
     response = await fetch(`${baseUrl}/tasks`, {
         method: "POST",
