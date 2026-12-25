@@ -5,8 +5,12 @@ const {
     initDatabase,
     getTasks,
     getTaskById,
+    createTask,
+    updateTask,
+    deleteTask,
     getStats,
-    checkHealth
+    checkHealth,
+    closeDatabase
 } = require("./db");
 
 const app = express();
@@ -91,36 +95,33 @@ app.get("/tasks/:id", async (req, res) => {
     res.json(task);
 });
 
-app.post("/tasks", (req, res) => {
+app.post("/tasks", async (req, res) => {
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
         return res.status(400).json({ error: "Title is required" });
     }
 
-    const { title } = req.body;
+    const { title, done = false } = req.body;
     if (typeof title !== "string" || title.trim() === "") {
         return res.status(400).json({ error: "Title is required" });
     }
 
-    const result = db.prepare(
-        "INSERT INTO tasks (title, done) VALUES (?, ?)"
-    ).run(title.trim(), 0);
-
-    const created = db.prepare(
-        "SELECT * FROM tasks WHERE id = ?"
-    ).get(Number(result.lastInsertRowid));
-
-    res.status(201).json(formatTask(created));
-});
-
-app.put("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return taskNotFound(res, req.params.id);
+    if (typeof done !== "boolean") {
+        return res.status(400).json({ error: "done must be a boolean" });
     }
 
-    const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    const created = await createTask({ title: title.trim(), done });
+    res.status(201).json(created);
+});
+
+app.put("/tasks/:id", async (req, res) => {
+    const id = parseTaskId(req.params.id);
+    if (id === null) {
+        return taskNotFound(res);
+    }
+
+    const task = await getTaskById(id);
     if (!task) {
-        return taskNotFound(res, req.params.id);
+        return taskNotFound(res);
     }
 
     if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
@@ -139,26 +140,29 @@ app.put("/tasks/:id", (req, res) => {
         if (typeof done !== "boolean") {
             return res.status(400).json({ error: "done must be a boolean" });
         }
-        updatedDone = done ? 1 : 0;
+        updatedDone = done;
     }
 
-    db.prepare(
-        "UPDATE tasks SET title = ?, done = ? WHERE id = ?"
-    ).run(updatedTitle.trim(), updatedDone, id);
+    const updated = await updateTask(id, {
+        title: updatedTitle.trim(),
+        done: updatedDone
+    });
+    if (!updated) {
+        return taskNotFound(res);
+    }
 
-    const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
-    res.json(formatTask(updated));
+    res.json(updated);
 });
 
-app.delete("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return taskNotFound(res, req.params.id);
+app.delete("/tasks/:id", async (req, res) => {
+    const id = parseTaskId(req.params.id);
+    if (id === null) {
+        return taskNotFound(res);
     }
 
-    const result = db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
-    if (result.changes === 0) {
-        return taskNotFound(res, req.params.id);
+    const deleted = await deleteTask(id);
+    if (!deleted) {
+        return taskNotFound(res);
     }
 
     res.status(204).send();
@@ -180,9 +184,27 @@ app.use((error, req, res, next) => {
     res.status(500).json({ error: "Internal server error" });
 });
 
-if (require.main === module) {
-    app.listen(PORT, () => {
+async function start() {
+    await initDatabase();
+    const server = app.listen(PORT, () => {
         console.log(`Server running on http://localhost:${PORT}`);
+    });
+
+    const shutdown = async () => {
+        server.close(async () => {
+            await closeDatabase();
+            process.exit(0);
+        });
+    };
+
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+}
+
+if (require.main === module) {
+    start().catch((error) => {
+        console.error("Failed to start server:", error.message);
+        process.exit(1);
     });
 }
 

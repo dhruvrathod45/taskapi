@@ -3,7 +3,7 @@
   "info": {
     "title": "Task API",
     "version": "1.0.0",
-    "description": "SQLite-backed CRUD API for managing tasks."
+    "description": "PostgreSQL-backed CRUD API for managing tasks."
   },
   "servers": [
     {
@@ -26,7 +26,10 @@
         "summary": "Health check",
         "responses": {
           "200": {
-            "description": "API health status."
+            "description": "API and PostgreSQL database health status."
+          },
+          "503": {
+            "description": "Database is unavailable."
           }
         }
       }
@@ -39,7 +42,7 @@
             "name": "search",
             "in": "query",
             "schema": { "type": "string" },
-            "description": "Filter titles using a SQL LIKE match."
+            "description": "Filter titles using a case-insensitive SQL ILIKE match."
           },
           {
             "name": "done",
@@ -83,7 +86,8 @@
                 "type": "object",
                 "required": ["title"],
                 "properties": {
-                  "title": { "type": "string", "minLength": 1 }
+                  "title": { "type": "string", "minLength": 1 },
+                  "done": { "type": "boolean", "default": false }
                 }
               }
             }
@@ -210,7 +214,7 @@
             "schema": {
               "type": "object",
               "properties": {
-                "error": { "type": "string", "example": "Task 999 not found" }
+                "error": { "type": "string", "example": "Task not found" }
               }
             }
           }

@@ -1,23 +1,33 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
+const { createIsolatedTestDatabase } = require("./helpers/test-db");
 
-const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "task-api-optional-test-"));
-process.env.DB_PATH = path.join(testDirectory, "tasks.db");
+let testDbHandle;
+let app;
+let dbModule;
 
-const app = require("../app");
-const { db } = require("../db");
-
-test.after(() => {
-    db.close();
-    fs.rmSync(testDirectory, { recursive: true, force: true });
+test.before(async () => {
+    testDbHandle = await createIsolatedTestDatabase("task_optional_test");
+    process.env.DATABASE_URL = testDbHandle.connectionString;
+    dbModule = require("../db");
+    app = require("../app");
+    await dbModule.initDatabase();
 });
 
-test("optional task search, completion filter, sort, and stats use the database", async (t) => {
-    db.prepare("INSERT INTO tasks (title, done) VALUES (?, ?)").run("Zebra milk", 1);
-    db.prepare("INSERT INTO tasks (title, done) VALUES (?, ?)").run("Alpha task", 0);
+test.after(async () => {
+    if (dbModule) {
+        await dbModule.closeDatabase();
+    }
+    if (testDbHandle) {
+        await testDbHandle.drop();
+    }
+});
+
+test("optional task search, completion filter, sort, and stats use PostgreSQL", async (t) => {
+    await dbModule.pool.query(
+        "INSERT INTO tasks (title, done) VALUES ($1, $2), ($3, $4)",
+        ["Zebra milk", true, "Alpha task", false]
+    );
 
     const server = app.listen(0);
     await new Promise((resolve) => server.once("listening", resolve));

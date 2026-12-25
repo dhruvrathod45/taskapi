@@ -95,6 +95,30 @@ async function getTaskById(id) {
     return rows[0] || null;
 }
 
+async function createTask({ title, done = false }) {
+    const { rows } = await pool.query(
+        "INSERT INTO tasks (title, done) VALUES ($1, $2) RETURNING id, title, done",
+        [title, done]
+    );
+    return rows[0];
+}
+
+async function updateTask(id, { title, done }) {
+    const { rows } = await pool.query(
+        "UPDATE tasks SET title = $1, done = $2 WHERE id = $3 RETURNING id, title, done",
+        [title, done, id]
+    );
+    return rows[0] || null;
+}
+
+async function deleteTask(id) {
+    const { rowCount } = await pool.query(
+        "DELETE FROM tasks WHERE id = $1 RETURNING id",
+        [id]
+    );
+    return rowCount > 0;
+}
+
 async function getStats() {
     const { rows } = await pool.query(`
         SELECT
@@ -125,6 +149,9 @@ module.exports = {
     initDatabase,
     getTasks,
     getTaskById,
+    createTask,
+    updateTask,
+    deleteTask,
     getStats,
     checkHealth,
     closeDatabase
