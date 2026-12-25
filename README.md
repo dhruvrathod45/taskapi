@@ -1,204 +1,310 @@
-# Task API — Week 3 Assignment A2
+# Task API — Week 1 Assignment A3: Containerize Your Stack
 
-A Node.js and Express CRUD API backed by SQLite. It carries the Week 2 task API's routes forward with persistent task storage, SQL-based optional queries, and Swagger documentation.
+A Node.js and Express CRUD API migrated from SQLite to **PostgreSQL** and containerized with **Docker** and **Docker Compose**. A new developer can clone the repository, copy `.env.example` to `.env`, and start the entire API + PostgreSQL stack with one command.
 
-## Technologies and features
+## Project Overview
 
-- Node.js, Express, SQLite, and `better-sqlite3`
-- Swagger UI / OpenAPI
-- Parameterized SQL for task values
-- Automatic table creation and seed-on-empty behavior
-- Optional task search, completion filtering, sorting, and statistics
-- Automated tests with isolated temporary databases
+This repository preserves the Week 2 / Week 3 Task API contract (`GET`, `POST`, `PUT`, `DELETE` on `/tasks`, optional query filters, `/stats`, `/health`, and Swagger UI at `/docs`) while replacing file-based SQLite storage with a real PostgreSQL 16 database running in Docker with a persistent named volume (`taskdata`).
+
+## Technology Stack
+
+- **Runtime & Framework:** Node.js 22 (Alpine in Docker), Express 5
+- **Database:** PostgreSQL 16 (`postgres:16-alpine`), `pg` (`node-postgres`)
+- **Configuration:** `dotenv`, `.env` (gitignored), `.env.example` (tracked)
+- **Containers:** Docker, Docker Compose (`compose.yaml`)
+- **API Docs:** OpenAPI 3.0 (`openapi.json`) + Swagger UI (`/docs`)
+- **Tests:** Node.js built-in test runner (`node --test`) using isolated temporary PostgreSQL databases
 
 ## Architecture
 
-`app.js` implements the HTTP routes and request validation. `db.js` creates the SQLite connection, table, and initial seed rows, and maps stored `0`/`1` values to JSON booleans. The API and DB Browser use the same file: `database/tasks.db`.
+- **`app.js`** — Express server, routes, request validation, error handling, and graceful startup/shutdown (`initDatabase()` runs before `app.listen()`).
+- **`db.js`** — Central PostgreSQL pool (`DATABASE_URL`), schema creation, transactional seed-once logic with a PostgreSQL advisory lock, parameterized CRUD/query helpers (`$1`, `$2`, ...), stats aggregation, and health check (`SELECT 1`).
+- **`Dockerfile`** — Multi-layer `node:22-alpine` image installing production dependencies only (`npm ci --omit=dev`) and running as the non-root `node` user.
+- **`compose.yaml`** — Orchestrates two services:
+  - `db` (`postgres:16-alpine`) with a persistent named volume (`taskdata:/var/lib/postgresql/data`) and `pg_isready` health check.
+  - `api` (built from `Dockerfile`) waiting on `db` (`condition: service_healthy`) and connecting via `postgres://...@db:5432/...` (never `localhost` inside the container).
+- **`openapi.json`** — OpenAPI 3.0 specification served at `/docs`.
 
 ```text
 task-api/
-├── ai-version/
-│   └── app.js                  # Isolated AI-rematch CRUD API
-├── database/
-│   └── tasks.db                # Generated local database; ignored by Git
-├── screenshots/
-│   └── .gitkeep                # Kept for optional evidence files
+├── ai-version/                 # Isolated bonus AI-rematch implementation
 ├── test/
-│   ├── ai-version.test.js      # AI rematch CRUD and validation tests
-│   ├── app.test.js             # Assignment CRUD and persistence tests
-│   └── optional-features.test.js # Optional filter/sort/stats tests
+│   ├── helpers/test-db.js      # Isolated temporary PostgreSQL DB helper
+│   ├── app.test.js             # Seed + CRUD + validation tests
+│   └── optional-features.test.js # Search, filter, sort, and stats tests
 ├── tests/
-│   └── api.test.js             # Assignment CRUD/database tests
-├── .gitignore
+│   └── api.test.js             # Comprehensive A3 PostgreSQL API suite
+├── .dockerignore
+├── .env.example                # Safe placeholder env configuration (tracked)
+├── .gitignore                  # Ignores .env, node_modules, local DBs
 ├── app.js
+├── compose.yaml
 ├── db.js
+├── Dockerfile
 ├── openapi.json
 ├── package.json
-├── package-lock.json
-└── queries.sql                 # Stage 4 SQL examples
+└── package-lock.json
 ```
 
-The AI rematch keeps its own `ai-version/tasks.db`, also ignored by Git. Tests use disposable databases in the operating system's temporary directory and clean them up.
+## Prerequisites
 
-## SQLite and persistence
+- **Docker Desktop** (or Docker Engine with Docker Compose plugin v2+)
+- **Node.js 20+** and **npm** (only needed if running the API or tests on the host machine)
+- **Git**
 
-SQLite is a serverless database stored in a file, so it needs no separate service and keeps records after the Node.js process stops. By default, the database is `database/tasks.db`; the application creates its parent directory and file automatically. The `DB_PATH` environment variable can select a different database file.
+Verify Docker is installed and running:
 
-The `tasks` table is created if absent:
-
-```sql
-CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    done INTEGER NOT NULL DEFAULT 0
-);
+```bash
+docker --version
+docker compose version
+docker info
 ```
 
-At startup the application counts rows and inserts three example tasks in a transaction only if the table is empty. Restarting with existing rows does not add duplicate seeds. An empty table is seeded on the next startup.
+## Quick Start (One Command)
 
-## Installation and running
+### macOS / Linux / Git Bash
+
+```bash
+git clone https://github.com/dhruvrathod45/taskapi.git
+cd taskapi
+cp .env.example .env
+# Edit .env and replace change_me_local_dev with your own URL-safe password
+docker compose up --build
+```
+
+### Windows PowerShell
+
+```powershell
+git clone https://github.com/dhruvrathod45/taskapi.git
+cd taskapi
+Copy-Item .env.example .env
+# Edit .env and replace change_me_local_dev with your own URL-safe password
+docker compose up --build
+```
+
+Once running:
+- **API:** http://localhost:3000
+- **Health Check:** http://localhost:3000/health
+- **Swagger UI:** http://localhost:3000/docs
+
+## Environment Variables & `.env.example`
+
+Database credentials are never hardcoded in source code or committed to Git. `.env` and `.env.*` are ignored by `.gitignore`, while `.env.example` is tracked with safe placeholders:
+
+| Variable | Purpose | Example |
+|---|---|---|
+| `POSTGRES_DB` | Database name created by PostgreSQL | `tasks` |
+| `POSTGRES_USER` | PostgreSQL user | `postgres` |
+| `POSTGRES_PASSWORD` | Development password (use URL-safe chars) | `change_me_local_dev` |
+| `DATABASE_URL` | Host-side connection string (uses `localhost`) | `postgres://postgres:change_me_local_dev@localhost:5432/tasks` |
+| `PORT` | Host port mapped to the API container's port `3000` | `3000` |
+
+> **Important:** Inside Docker Compose, `compose.yaml` constructs `DATABASE_URL` using the service hostname **`db`** (`postgres://...@db:5432/tasks`). When running Node.js directly on your host machine, `.env` uses **`localhost`** (`postgres://...@localhost:5432/tasks`).
+
+### Running the API Locally Against Dockerized PostgreSQL
 
 ```powershell
 npm install
-npm start
+npm start       # runs node app.js using DATABASE_URL from .env
+npm run dev     # runs nodemon app.js for auto-reload
 ```
 
-The API listens at `http://localhost:3000`. Swagger UI is at `http://localhost:3000/docs`. For auto-reload during development:
+## Database Schema & Seed-Once Behaviour
 
-```powershell
-npm run dev
+On startup, `initDatabase()` creates the `tasks` table if it does not already exist:
+
+```sql
+CREATE TABLE IF NOT EXISTS tasks (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    done BOOLEAN NOT NULL DEFAULT FALSE
+);
 ```
 
-To change the port in PowerShell:
+Inside a transaction guarded by `pg_advisory_xact_lock`, the app checks `SELECT COUNT(*)::int AS count FROM tasks`. Only when the count is `0` does it insert three example tasks:
 
-```powershell
-$env:PORT = "3001"
-npm start
-```
+1. `Learn Express` (`done = false`)
+2. `Build CRUD API` (`done = false`)
+3. `Push to GitHub` (`done = false`)
 
-## API endpoints
+Restarting the server or recreating containers will **not** duplicate seed records.
 
-| Method | Path | Success | Behavior |
+## API Endpoints
+
+| Method | Endpoint | Success | Purpose |
 |---|---|---:|---|
 | GET | `/` | 200 | API metadata |
-| GET | `/health` | 200 | Health check |
-| GET | `/tasks` | 200 | List tasks; supports query options below |
-| GET | `/tasks/:id` | 200 | Return a task |
-| POST | `/tasks` | 201 | Create a task; `done` defaults to `false` |
-| PUT | `/tasks/:id` | 200 | Update title and/or completion state |
-| DELETE | `/tasks/:id` | 204 | Delete a task; empty response body |
-| GET | `/stats` | 200 | SQL-computed task counts |
+| GET | `/health` | 200 | Checks PostgreSQL connectivity with `SELECT 1` (`503` if unavailable) |
+| GET | `/tasks` | 200 | Retrieve all tasks (supports `search`, `done`, `sort`) |
+| GET | `/tasks/:id` | 200 | Retrieve one task by ID |
+| POST | `/tasks` | 201 | Create a task (`title` required, `done` optional boolean defaulting to `false`) |
+| PUT | `/tasks/:id` | 200 | Update a task's `title` and/or `done` |
+| DELETE | `/tasks/:id` | 204 | Delete a task (empty response body) |
+| GET | `/stats` | 200 | SQL-computed counts (`total`, `completed`, `pending`, `remaining`) |
 | GET | `/docs` | 200 | Swagger UI |
 
-Task responses use this shape:
+### Request & Response Examples
 
+**Health check (`GET /health`):**
 ```json
-{ "id": 1, "title": "Learn Express", "done": false }
+{ "status": "ok", "database": "ok" }
 ```
 
-### List and optional queries
-
-`GET /tasks` returns an array. Optional query parameters:
-
-- `search=milk` filters titles using SQL `LIKE`.
-- `done=true`, `done=false`, `done=1`, or `done=0` filters completion state; other values return 400.
-- `sort=title` or `sort=asc` sorts titles ascending; `sort=desc` sorts descending. Without these, rows are ordered by ID.
-
-`GET /stats` returns `total`, `completed`, and `pending`; `remaining` is also included as an alias for `pending`.
-
-### Read one task
-
-`GET /tasks/1` returns the task. An unknown ID returns HTTP 404:
-
-```json
-{ "error": "Task 999 not found" }
-```
-
-### Create
-
-`POST /tasks`, JSON request:
-
+**Create (`POST /tasks`):**
 ```json
 { "title": "Buy milk" }
 ```
-
-HTTP 201 response:
-
+HTTP `201 Created`:
 ```json
 { "id": 4, "title": "Buy milk", "done": false }
 ```
+Missing, non-string, or blank titles return HTTP `400` (`{ "error": "Title is required" }`). Non-boolean `done` returns HTTP `400` (`{ "error": "done must be a boolean" }`). Malformed JSON returns HTTP `400` (`{ "error": "Invalid JSON body" }`).
 
-Missing, non-string, empty, or whitespace-only titles return HTTP 400 with `{"error":"Title is required"}`.
+**Read one (`GET /tasks/999`):**
+HTTP `404 Not Found`:
+```json
+{ "error": "Task not found" }
+```
 
-### Update
-
-`PUT /tasks/4`, JSON request:
-
+**Update (`PUT /tasks/4`):**
 ```json
 { "title": "Buy milk", "done": true }
 ```
-
-HTTP 200 response:
-
+HTTP `200 OK`:
 ```json
 { "id": 4, "title": "Buy milk", "done": true }
 ```
 
-Invalid title or non-boolean `done` returns HTTP 400. Unknown IDs return HTTP 404.
+**Delete (`DELETE /tasks/4`):**
+HTTP `204 No Content` with an empty response body. Unknown or non-numeric IDs return HTTP `404` (`{ "error": "Task not found" }`).
 
-### Delete
+**Optional query parameters on `GET /tasks`:**
+- `search=express` — case-insensitive SQL `ILIKE` match on `title` (parameterized).
+- `done=true|false|1|0` — filters completion state (invalid values return HTTP `400`).
+- `sort=title|asc|desc` — sorts by `title` ascending or descending (default: `id ASC`).
 
-`DELETE /tasks/4` returns HTTP 204 with no body. Unknown IDs return HTTP 404.
+### Actual Tested `curl -i` Output
 
-## Stage 4: SQL explored in DB Browser
+```text
+$ curl.exe -s -i http://localhost:3000/tasks
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Content-Type: application/json; charset=utf-8
+Content-Length: 141
+ETag: W/"8d-sLx9an9ZooUUIkrNYZGSVgShfjI"
+Date: Fri, 25 Dec 2026 09:40:46 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-These queries are run manually against `database/tasks.db`; the application does not run the update or delete statements:
-
-```sql
-SELECT * FROM tasks;
-SELECT * FROM tasks WHERE done = 1;
-SELECT COUNT(*) FROM tasks;
-UPDATE tasks SET done = 1;
-DELETE FROM tasks WHERE done = 1;
+[{"id":1,"title":"Learn Express","done":false},{"id":2,"title":"Build CRUD API","done":false},{"id":3,"title":"Push to GitHub","done":false}]
 ```
 
-Changes made in DB Browser are visible through the API because both access the same file.
+Other helpful `curl` commands (use `curl.exe` in Windows PowerShell):
 
-## Screenshots
+```bash
+curl -i http://localhost:3000/health
+curl -i http://localhost:3000/tasks/1
+curl -i -X POST http://localhost:3000/tasks -H "Content-Type: application/json" -d '{"title":"Containerize API"}'
+curl -i -X PUT http://localhost:3000/tasks/4 -H "Content-Type: application/json" -d '{"done":true}'
+curl -i -X DELETE http://localhost:3000/tasks/4
+```
 
-Screenshots were intentionally skipped for this submission. No screenshot is claimed or embedded.
+## Database Verification Commands
 
-## Tests and persistence check
+Check running containers and open `psql` inside `taskdb`:
 
-Run the automated test suite:
+```bash
+docker compose ps
+docker exec -it taskdb psql -U postgres -d tasks
+```
 
-```powershell
+Inside `psql`:
+
+```sql
+\dt
+SELECT * FROM tasks ORDER BY id;
+\q
+```
+
+Verified output from the running Compose database:
+
+```text
+         List of relations
+ Schema | Name  | Type  |  Owner
+--------+-------+-------+----------
+ public | tasks | table | postgres
+(1 row)
+
+ id |     title      | done
+----+----------------+------
+  1 | Learn Express  | f
+  2 | Build CRUD API | f
+  3 | Push to GitHub | f
+(3 rows)
+```
+
+### Database Screenshot
+
+Screenshot capture cannot be performed in this headless CLI environment, so no fabricated image is included. To capture the required genuine evidence at `docs/postgres-database.png`:
+
+1. Ensure the stack is running (`docker compose up -d`).
+2. Open a terminal and run:
+   ```powershell
+   docker exec -it taskdb psql -U postgres -d tasks
+   ```
+3. Run `\dt` followed by `SELECT * FROM tasks ORDER BY id;`.
+4. Take a screenshot showing the connection, table, and rows (or connect with pgAdmin/DBeaver to `localhost:5432`, database `tasks`), and save it as `docs/postgres-database.png`.
+
+## Persistence Verification
+
+Run this test without `-v` (the `-v` flag would delete the named volume `taskdata`):
+
+```bash
+# 1. Create a task
+curl -i -X POST http://localhost:3000/tasks -H "Content-Type: application/json" -d '{"title":"Persist across restart"}'
+
+# 2. Stop and remove containers (volume taskdata is preserved)
+docker compose down
+
+# 3. Start containers again
+docker compose up -d
+
+# 4. Confirm the task is still present and seed rows were not duplicated
+curl -i http://localhost:3000/tasks
+```
+
+This exact flow was verified against the live Compose stack: task `id: 4` (`"Persist across Compose restart"`) remained intact after `docker compose down` followed by `docker compose up -d --wait`, with total count `4` (no duplicate seeds).
+
+## Shutting Down Docker Compose
+
+Stop containers while keeping database data:
+
+```bash
+docker compose down
+```
+
+Stop containers **and permanently delete** the database volume (only when you intentionally want a fresh database):
+
+```bash
+docker compose down -v
+```
+
+## Automated Tests
+
+Tests use `node:test` against isolated, disposable PostgreSQL databases created and dropped automatically via `test/helpers/test-db.js` — they never modify your main `tasks` database. Ensure PostgreSQL is running and `.env` is configured, then run:
+
+```bash
 npm test
 ```
 
-It exercises the hand-built API and isolated AI rematch, including seed counts, CRUD status codes and response formats, input validation, optional SQL filters/sorting/stats, unknown IDs, and the empty-body 204 response. Each suite uses and removes its own temporary database.
+## Troubleshooting
 
-For a manual persistence check, create a task, stop the server, restart it, and retrieve that task. It should remain present without reseeding duplicates.
-
-## Stage 6: AI vs. me
-
-The hand-built implementation is the root `app.js` plus `db.js`: route handling and database initialization are separate, and it additionally includes the root/health/docs routes and optional search/filter/sort/statistics features.
-
-The isolated AI implementation is `ai-version/app.js`. It uses the same table, transaction-based seed, prepared statements, JSON boolean conversion, and the five task endpoints. Its initial version kept routes and database setup together and did not implement the optional extras. The initial version also failed to guard non-numeric IDs before binding them to SQLite and did not reject array request bodies. These are concrete differences found by inspecting and exercising the code.
-
-### Prompt history and rematch
-
-The exact prompt used for the initial AI implementation was not saved when that version was first generated. To avoid presenting a reconstructed prompt as a verbatim historical record, this section labels it as a reconstruction:
-
-> **Reconstructed initial prompt, not a verbatim transcript:** Create an isolated AI-generated JavaScript/Express implementation of the task CRUD API backed by SQLite and `better-sqlite3`. Keep the main implementation untouched. Create a `tasks` table with integer auto-increment `id`, text `title`, and integer `done`; seed three examples only when the table is empty; implement the five CRUD endpoints with parameterized SQL and the expected 200, 201, 204, 400, and 404 outcomes.
-
-What that baseline specification failed to state explicitly: validate malformed/non-numeric IDs before SQLite binding; reject arrays as request bodies; return JSON for malformed JSON requests; make the database path configurable for isolated tests; and test every endpoint rather than only startup and seed behavior.
-
-### Improved prompt used for the follow-up
-
-> Improve only `ai-version/app.js`; do not modify the hand-built root implementation or its database. Keep the existing SQLite schema, transactional seed-on-empty behavior, and five CRUD routes. Validate IDs as positive safe integers and return JSON 404 for invalid or unknown IDs. Reject missing/blank titles and invalid update bodies with JSON 400 responses; return JSON 400 for malformed JSON, and do not expose stack traces. Preserve parameterized SQL, database-generated IDs, boolean JSON values, and an empty-body 204 delete. Allow the AI database path to be overridden with `AI_TASK_DB_PATH`, then add isolated tests that verify seed count, read/create/update/delete, validation, invalid IDs, status codes, and response formats without touching the main database.
-
-The follow-up implementation now has those ID/body/error checks and a test-only database-path override. Its automated test exercises the CRUD cycle, three initial seeds, missing-title validation, invalid IDs, malformed JSON, and 204 deletion. `npm test` verifies this implementation alongside the hand-built API.
+- **Docker daemon not reachable (`npipe:////./pipe/dockerDesktopLinuxEngine`):** Start Docker Desktop and wait until the engine status shows running.
+- **`Set POSTGRES_PASSWORD in .env` error from Compose:** Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD`.
+- **Port `5432` or `3000` already in use:** Stop the conflicting local PostgreSQL service or container, or change `PORT` in `.env` for the API port.
+- **API cannot reach database inside Compose:** Verify `DATABASE_URL` inside `compose.yaml` uses `@db:5432` (service name), not `@localhost:5432`.
+- **Password authentication failed after changing `.env`:** PostgreSQL reads `POSTGRES_PASSWORD` only when initializing an empty volume. Reset with `docker compose down -v` and `docker compose up --build` if you intentionally want to reinitialize local dev data.
+- **URL-parsing errors with special characters in password:** Use URL-safe characters (letters, digits, `_`, `-`) in `POSTGRES_PASSWORD`, or percent-encode them in `DATABASE_URL`.
 
 ## Repository
 
