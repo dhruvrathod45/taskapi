@@ -2,27 +2,23 @@ const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const os = require("node:os");
 
-const TEST_DB_PATH = path.join(__dirname, "test-tasks.db");
-
-// Clean up previous test DB if exists
-if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-}
+const TEST_DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "task-api-week3-test-"));
+const TEST_DB_PATH = path.join(TEST_DB_DIR, "tasks.db");
 
 // Set environment DB_PATH before importing db
 process.env.DB_PATH = TEST_DB_PATH;
-const { createDbConnection, formatTask } = require("../db");
+const { createDbConnection, db: testDb } = require("../db");
 const app = require("../app");
 
 describe("Week 3 · Assignment A2 — SQLite CRUD API Test Suite", () => {
     let server;
     let baseUrl;
-    let testDb;
+    const additionalConnections = [];
 
     before(() => {
         return new Promise((resolve) => {
-            testDb = createDbConnection(TEST_DB_PATH);
             server = app.listen(0, () => {
                 const port = server.address().port;
                 baseUrl = `http://localhost:${port}`;
@@ -34,10 +30,11 @@ describe("Week 3 · Assignment A2 — SQLite CRUD API Test Suite", () => {
     after(() => {
         return new Promise((resolve) => {
             server.close(() => {
-                if (testDb) testDb.close();
-                if (fs.existsSync(TEST_DB_PATH)) {
-                    try { fs.unlinkSync(TEST_DB_PATH); } catch (e) {}
+                for (const connection of additionalConnections) {
+                    connection.close();
                 }
+                testDb.close();
+                fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
                 resolve();
             });
         });
@@ -54,6 +51,7 @@ describe("Week 3 · Assignment A2 — SQLite CRUD API Test Suite", () => {
         it("should NOT duplicate seed data on second initialization / restart", () => {
             // Re-run createDbConnection on same DB
             const reconnectedDb = createDbConnection(TEST_DB_PATH);
+            additionalConnections.push(reconnectedDb);
             const count = reconnectedDb.prepare("SELECT COUNT(*) AS count FROM tasks").get();
             assert.strictEqual(count.count, 3);
         });

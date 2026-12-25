@@ -1,9 +1,11 @@
+const fs = require("fs");
 const Database = require("better-sqlite3");
 const path = require("path");
 
-const DB_FILE = process.env.DB_PATH || path.join(__dirname, "tasks.db");
+const DB_FILE = process.env.DB_PATH || path.join(__dirname, "database", "tasks.db");
 
 function createDbConnection(dbPath = DB_FILE) {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const db = new Database(dbPath);
 
     // Enable WAL mode for better concurrency and performance
