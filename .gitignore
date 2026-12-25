@@ -1,5 +1,7 @@
 node_modules/
 .env
+.env.*
+!.env.example
 *.db
 *.db-journal
 *.db-shm
@@ -7,3 +9,5 @@ node_modules/
 tasks.db
 database/tasks.db
 ai-version/tasks.db
+npm-debug.log*
+.DS_Store
