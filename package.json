@@ -1,7 +1,7 @@
 {
   "name": "task-api",
   "version": "1.0.0",
-  "description": "SQLite-backed CRUD API for managing tasks",
+  "description": "PostgreSQL-backed CRUD API for managing tasks",
   "main": "app.js",
   "scripts": {
     "start": "node app.js",
@@ -12,8 +12,9 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "better-sqlite3": "^12.5.0",
+    "dotenv": "^18.0.10",
     "express": "^5.2.1",
+    "pg": "^8.23.1",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
