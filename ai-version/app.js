@@ -1,109 +1,91 @@
 const express = require("express");
-const Database = require("better-sqlite3");
-const fs = require("fs");
-const path = require("path");
+const {
+    pool,
+    initialize,
+    listTasks,
+    findTask,
+    insertTask,
+    modifyTask,
+    removeTask
+} = require("./db");
 
 const app = express();
-const databasePath = process.env.AI_TASK_DB_PATH || path.join(__dirname, "tasks.db");
-fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-const db = new Database(databasePath);
-const port = process.env.PORT || 3001;
+const PORT = Number(process.env.PORT) || 3002;
 
 app.use(express.json());
 
-db.exec(`
-    CREATE TABLE IF NOT EXISTS tasks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        done INTEGER NOT NULL DEFAULT 0
-    );
-`);
-
-const seed = db.transaction(() => {
-    const insert = db.prepare("INSERT INTO tasks (title, done) VALUES (?, ?)");
-    insert.run("Learn Express", 0);
-    insert.run("Build CRUD API", 0);
-    insert.run("Push to GitHub", 0);
-});
-
-if (db.prepare("SELECT COUNT(*) AS count FROM tasks").get().count === 0) {
-    seed();
+function parseId(raw) {
+    if (!/^\d+$/.test(raw)) return null;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function rowToTask(row) {
-    return { id: row.id, title: row.title, done: Boolean(row.done) };
-}
-
-app.get("/tasks", (req, res) => {
-    const rows = db.prepare("SELECT * FROM tasks").all();
-    res.json(rows.map(rowToTask));
-});
-
-app.get("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return res.status(404).json({ error: "Task not found" });
+app.get("/health", async (req, res) => {
+    try {
+        await pool.query("SELECT 1");
+        res.json({ status: "ok" });
+    } catch {
+        res.status(503).json({ status: "error" });
     }
-
-    const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
-    if (!row) return res.status(404).json({ error: "Task not found" });
-    res.json(rowToTask(row));
 });
 
-app.post("/tasks", (req, res) => {
-    if (!req.body || Array.isArray(req.body) ||
-        typeof req.body.title !== "string" || req.body.title.trim() === "") {
+app.get("/tasks", async (req, res) => {
+    const tasks = await listTasks();
+    res.json(tasks);
+});
+
+app.get("/tasks/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Task not found" });
+
+    const task = await findTask(id);
+    if (!task) return res.status(404).json({ error: "Task not found" });
+    res.json(task);
+});
+
+app.post("/tasks", async (req, res) => {
+    if (!req.body || Array.isArray(req.body) || typeof req.body.title !== "string" || req.body.title.trim() === "") {
         return res.status(400).json({ error: "Title is required" });
     }
-    const result = db.prepare(
-        "INSERT INTO tasks (title, done) VALUES (?, ?)"
-    ).run(req.body.title.trim(), 0);
-    const row = db.prepare("SELECT * FROM tasks WHERE id = ?")
-        .get(Number(result.lastInsertRowid));
-    res.status(201).json(rowToTask(row));
-});
-
-app.put("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return res.status(404).json({ error: "Task not found" });
+    const done = req.body.done === undefined ? false : req.body.done;
+    if (typeof done !== "boolean") {
+        return res.status(400).json({ error: "done must be a boolean" });
     }
 
-    const current = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
-    if (!current) return res.status(404).json({ error: "Task not found" });
+    const created = await insertTask(req.body.title.trim(), done);
+    res.status(201).json(created);
+});
+
+app.put("/tasks/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Task not found" });
     if (!req.body || Array.isArray(req.body) || typeof req.body !== "object") {
         return res.status(400).json({ error: "Invalid request body" });
     }
 
-    const title = req.body.title === undefined ? current.title : req.body.title;
-    if (typeof title !== "string" || title.trim() === "") {
+    const { title, done } = req.body;
+    if (title !== undefined && (typeof title !== "string" || title.trim() === "")) {
         return res.status(400).json({ error: "Title cannot be empty" });
     }
-
-    let done = current.done;
-    if (req.body.done !== undefined) {
-        if (typeof req.body.done !== "boolean") {
-            return res.status(400).json({ error: "done must be a boolean" });
-        }
-        done = req.body.done ? 1 : 0;
+    if (done !== undefined && typeof done !== "boolean") {
+        return res.status(400).json({ error: "done must be a boolean" });
     }
 
-    db.prepare("UPDATE tasks SET title = ?, done = ? WHERE id = ?")
-        .run(title.trim(), done, id);
-    const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
-    res.json(rowToTask(updated));
+    const updated = await modifyTask(
+        id,
+        title === undefined ? undefined : title.trim(),
+        done
+    );
+    if (!updated) return res.status(404).json({ error: "Task not found" });
+    res.json(updated);
 });
 
-app.delete("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return res.status(404).json({ error: "Task not found" });
-    }
+app.delete("/tasks/:id", async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Task not found" });
 
-    const result = db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
-    if (result.changes === 0) {
-        return res.status(404).json({ error: "Task not found" });
-    }
+    const removed = await removeTask(id);
+    if (!removed) return res.status(404).json({ error: "Task not found" });
     res.status(204).send();
 });
 
@@ -111,17 +93,21 @@ app.use((error, req, res, next) => {
     if (error instanceof SyntaxError && error.status === 400 && "body" in error) {
         return res.status(400).json({ error: "Invalid JSON body" });
     }
-
-    console.error("Unhandled AI-version application error");
+    console.error("AI version unhandled error:", error.message);
     res.status(500).json({ error: "Internal server error" });
 });
 
-app.locals.db = db;
-
 if (require.main === module) {
-    app.listen(port, () => {
-        console.log(`AI Task API running on http://localhost:${port}`);
-    });
+    initialize()
+        .then(() => {
+            app.listen(PORT, () => {
+                console.log(`AI Task API running on http://localhost:${PORT}`);
+            });
+        })
+        .catch((error) => {
+            console.error("AI Task API startup failed:", error.message);
+            process.exit(1);
+        });
 }
 
 module.exports = app;

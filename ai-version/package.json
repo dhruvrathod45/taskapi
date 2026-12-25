@@ -1,0 +1,15 @@
+{
+  "name": "task-api-ai-version",
+  "version": "1.0.0",
+  "description": "Isolated AI-generated PostgreSQL + Docker Task API implementation",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.0.0",
+    "express": "^5.2.1",
+    "pg": "^8.16.0"
+  }
+}
+

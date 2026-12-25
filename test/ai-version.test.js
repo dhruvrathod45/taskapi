@@ -1,22 +1,35 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("fs");
-const os = require("os");
-const path = require("path");
+const { createIsolatedTestDatabase } = require("./helpers/test-db");
 
-const testDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "task-api-ai-test-"));
-process.env.AI_TASK_DB_PATH = path.join(testDirectory, "tasks.db");
+let testDbHandle;
+let aiDb;
+let app;
 
-const app = require("../ai-version/app");
-const db = app.locals.db;
-
-test.after(() => {
-    db.close();
-    fs.rmSync(testDirectory, { recursive: true, force: true });
+test.before(async () => {
+    testDbHandle = await createIsolatedTestDatabase("task_ai_test");
+    process.env.DATABASE_URL = testDbHandle.connectionString;
+    aiDb = require("../ai-version/db");
+    app = require("../ai-version/app");
+    await aiDb.initialize();
 });
 
-test("improved AI version preserves CRUD behavior and seeds only when empty", async (t) => {
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM tasks").get().count, 3);
+test.after(async () => {
+    if (aiDb) {
+        await aiDb.pool.end();
+    }
+    if (testDbHandle) {
+        await testDbHandle.drop();
+    }
+});
+
+test("isolated AI PostgreSQL version preserves CRUD and seeds only when empty", async (t) => {
+    const countBefore = await aiDb.pool.query("SELECT COUNT(*)::int AS count FROM tasks");
+    assert.equal(countBefore.rows[0].count, 3);
+
+    await aiDb.initialize();
+    const countAfter = await aiDb.pool.query("SELECT COUNT(*)::int AS count FROM tasks");
+    assert.equal(countAfter.rows[0].count, 3);
 
     const server = app.listen(0);
     await new Promise((resolve) => server.once("listening", resolve));
@@ -38,10 +51,8 @@ test("improved AI version preserves CRUD behavior and seeds only when empty", as
     });
     assert.equal(response.status, 201);
     const created = await response.json();
-    assert.deepEqual(
-        { title: created.title, done: created.done },
-        { title: "AI version check", done: false }
-    );
+    assert.equal(created.title, "AI version check");
+    assert.equal(created.done, false);
 
     response = await fetch(`${baseUrl}/tasks`, {
         method: "POST",
@@ -64,7 +75,11 @@ test("improved AI version preserves CRUD behavior and seeds only when empty", as
         body: JSON.stringify({ done: true })
     });
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).done, true);
+    assert.deepEqual(await response.json(), {
+        id: created.id,
+        title: "AI version check",
+        done: true
+    });
 
     response = await fetch(`${baseUrl}/tasks/${created.id}`, {
         method: "DELETE"

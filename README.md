@@ -306,6 +306,56 @@ npm test
 - **Password authentication failed after changing `.env`:** PostgreSQL reads `POSTGRES_PASSWORD` only when initializing an empty volume. Reset with `docker compose down -v` and `docker compose up --build` if you intentionally want to reinitialize local dev data.
 - **URL-parsing errors with special characters in password:** Use URL-safe characters (letters, digits, `_`, `-`) in `POSTGRES_PASSWORD`, or percent-encode them in `DATABASE_URL`.
 
+## Stage 6: AI vs me
+
+An isolated alternative PostgreSQL + Docker Compose implementation lives in `ai-version/` (`ai-version/app.js`, `ai-version/db.js`, `ai-version/Dockerfile`, `ai-version/compose.yaml`, `ai-version/.env.example`). It runs on separate ports (`3002` API, `5433` PostgreSQL), container names (`taskapi-ai`, `taskdb-ai`), and named volume (`ai_taskdata`) so it never touches the main stack.
+
+Both stacks were built and verified live with Docker Compose:
+- Main stack (`taskapi` / `taskdb` on `3000`/`5432`): `whoami` returned `node`, `/health` returned `{"status":"ok","database":"ok"}`, 3 seed rows verified, full CRUD + Compose restart persistence passed.
+- AI stack (`taskapi-ai` / `taskdb-ai` on `3002`/`5433`): `whoami` returned `root`, `/health` returned `{"status":"ok"}`, 3 seed rows verified, `POST` → `PUT` → `DELETE` passed, then stopped cleanly with `docker compose -f ai-version/compose.yaml down`.
+
+### `git diff --no-index --stat` Summary
+
+- `db.js` vs `ai-version/db.js`: 1 file changed, 39 insertions(+), 114 deletions(-)
+- `app.js` vs `ai-version/app.js`: 1 file changed, 51 insertions(+), 149 deletions(-)
+- `Dockerfile` vs `ai-version/Dockerfile`: 1 file changed, 3 insertions(+), 5 deletions(-)
+- `compose.yaml` vs `ai-version/compose.yaml`: 1 file changed, 11 insertions(+), 14 deletions(-)
+
+### Exact Prompt Used to Generate `ai-version/`
+
+> Build a standalone, isolated alternative implementation of the PostgreSQL + Docker Compose Task API inside `ai-version/`. Do not modify the root implementation. Include `package.json`, `package-lock.json`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `.env.example`, `db.js`, `app.js`, and `README.md`. Use separate container names (`taskapi-ai`, `taskdb-ai`), separate ports (`3002`, `5433`), and a separate named volume (`ai_taskdata`). Implement the `tasks` table (`id SERIAL PRIMARY KEY`, `title TEXT NOT NULL`, `done BOOLEAN NOT NULL DEFAULT FALSE`), seed three tasks only when empty, and implement `GET /health`, `GET /tasks`, `GET /tasks/:id`, `POST /tasks`, `PUT /tasks/:id`, and `DELETE /tasks/:id` with parameterized SQL (`$1`, `$2`, ...), `RETURNING *`, validation, and JSON 400/404 responses.
+
+### Concrete Differences
+
+1. **Container user (`Dockerfile`):** The main `taskapi` container runs as the non-root **`node`** user (`USER node`), whereas `taskapi-ai` omits `USER` and runs as **`root`** (verified via `docker exec ... whoami`).
+2. **Seed-once concurrency (`db.js`):** The main implementation acquires `pg_advisory_xact_lock($1)` inside its startup transaction before checking `COUNT(*)`, preventing duplicate seeding under concurrent startups. `ai-version/db.js` runs a plain `SELECT COUNT(*)` inside `BEGIN...COMMIT`, which can race if two containers initialize an empty database simultaneously.
+3. **Update query strategy (`PUT /tasks/:id`):** The main implementation runs `getTaskById` first and then executes `UPDATE`, whereas `ai-version` performs a single atomic `UPDATE tasks SET title = COALESCE($1, title), done = COALESCE($2, done) WHERE id = $3 RETURNING ...`.
+4. **Operational & API completeness:** The main stack validates `DATABASE_URL` immediately on load, listens for `pool.on("error")`, handles `SIGINT`/`SIGTERM` graceful shutdown, sets `restart: unless-stopped`, reports `{ "status": "ok", "database": "ok" }` on `/health`, and includes Swagger UI (`/docs`), `search`/`done`/`sort` filters, and `/stats`. `ai-version` omits graceful shutdown, pool error logging, restart policy, and optional extras.
+5. **Base image & dependencies:** Main uses `node:22-alpine` (86 production packages, including `swagger-ui-express`), whereas `ai-version` uses `node:20-alpine` (81 production packages, 0 reported `npm` vulnerabilities).
+
+### What the AI Did Better
+
+- Single-statement atomic `COALESCE` `UPDATE` in `ai-version/db.js` reduces database round-trips from two queries to one and eliminates the read-then-write race condition.
+- Smaller, focused dependency footprint with `0 vulnerabilities` reported during `npm ci --omit=dev`.
+- Multi-row parameterized seed insert (`VALUES ($1, $2), ($3, $4), ($5, $6)`) instead of three sequential `INSERT` round-trips.
+
+### What the AI Got Wrong or Overlooked
+
+- Ran the API container as `root` instead of a non-root user.
+- Omitted `pg_advisory_xact_lock` around seed-on-empty, leaving a concurrent startup race.
+- Omitted `DATABASE_URL` fail-fast validation, idle pool error handling, `SIGINT`/`SIGTERM` graceful shutdown, and `restart: unless-stopped`.
+- Returned only `{ "status": "ok" }` from `/health` without reporting database status explicitly.
+
+### What the Original Prompt Failed to Specify
+
+The prompt did not require a non-root Docker user, `restart: unless-stopped`, advisory locking for concurrent seeding, fail-fast environment validation, graceful shutdown handlers, detailed `/health` database status reporting, OpenAPI/Swagger parity, or optional query/stats endpoints.
+
+### Improved Prompt
+
+> Build an isolated PostgreSQL + Docker Compose Task API inside `ai-version/` using separate ports (`3002`/`5433`), container names (`taskapi-ai`/`taskdb-ai`), and volume (`ai_taskdata`). Run the container as a non-root user (`USER node`), configure `restart: unless-stopped` and a `pg_isready` health check, fail fast if `DATABASE_URL` is missing, log idle pool errors, handle `SIGINT`/`SIGTERM` graceful shutdown, guard seed-on-empty with `pg_advisory_xact_lock`, use single-statement atomic `COALESCE` updates with `RETURNING`, report database status on `/health`, and preserve parameterized SQL with JSON 400/404 validation.
+
+This improved prompt prevents root-container execution, closes the concurrent-seeding race, and keeps the AI's cleaner single-query `COALESCE` update while explicitly requiring operational hardening.
+
 ## Repository
 
 GitHub: [dhruvrathod45/taskapi](https://github.com/dhruvrathod45/taskapi)
