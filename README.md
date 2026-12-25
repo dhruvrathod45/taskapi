@@ -17,11 +17,16 @@ A Node.js and Express CRUD API backed by SQLite. It carries the Week 2 task API'
 
 ```text
 task-api/
-├── ai-version/                 # Isolated AI-rematch implementation
+├── ai-version/
+│   └── app.js                  # Isolated AI-rematch CRUD API
 ├── database/
 │   └── tasks.db                # Generated local database; ignored by Git
-├── screenshots/                # Kept for optional evidence files
-├── test/                       # Added assignment and optional-feature tests
+├── screenshots/
+│   └── .gitkeep                # Kept for optional evidence files
+├── test/
+│   ├── ai-version.test.js      # AI rematch CRUD and validation tests
+│   ├── app.test.js             # Assignment CRUD and persistence tests
+│   └── optional-features.test.js # Optional filter/sort/stats tests
 ├── tests/
 │   └── api.test.js             # Assignment CRUD/database tests
 ├── .gitignore
@@ -32,6 +37,8 @@ task-api/
 ├── package-lock.json
 └── queries.sql                 # Stage 4 SQL examples
 ```
+
+The AI rematch keeps its own `ai-version/tasks.db`, also ignored by Git. Tests use disposable databases in the operating system's temporary directory and clean them up.
 
 ## SQLite and persistence
 
@@ -169,9 +176,29 @@ Run the automated test suite:
 npm test
 ```
 
-The tests cover database seeding, CRUD status codes and responses, validation, unknown IDs, SQL-backed optional features, and the empty-body 204 response. Test databases are isolated from the project database.
+It exercises the hand-built API and isolated AI rematch, including seed counts, CRUD status codes and response formats, input validation, optional SQL filters/sorting/stats, unknown IDs, and the empty-body 204 response. Each suite uses and removes its own temporary database.
 
 For a manual persistence check, create a task, stop the server, restart it, and retrieve that task. It should remain present without reseeding duplicates.
+
+## Stage 6: AI vs. me
+
+The hand-built implementation is the root `app.js` plus `db.js`: route handling and database initialization are separate, and it additionally includes the root/health/docs routes and optional search/filter/sort/statistics features.
+
+The isolated AI implementation is `ai-version/app.js`. It uses the same table, transaction-based seed, prepared statements, JSON boolean conversion, and the five task endpoints. Its initial version kept routes and database setup together and did not implement the optional extras. The initial version also failed to guard non-numeric IDs before binding them to SQLite and did not reject array request bodies. These are concrete differences found by inspecting and exercising the code.
+
+### Prompt history and rematch
+
+The exact prompt used for the initial AI implementation was not saved when that version was first generated. To avoid presenting a reconstructed prompt as a verbatim historical record, this section labels it as a reconstruction:
+
+> **Reconstructed initial prompt, not a verbatim transcript:** Create an isolated AI-generated JavaScript/Express implementation of the task CRUD API backed by SQLite and `better-sqlite3`. Keep the main implementation untouched. Create a `tasks` table with integer auto-increment `id`, text `title`, and integer `done`; seed three examples only when the table is empty; implement the five CRUD endpoints with parameterized SQL and the expected 200, 201, 204, 400, and 404 outcomes.
+
+What that baseline specification failed to state explicitly: validate malformed/non-numeric IDs before SQLite binding; reject arrays as request bodies; return JSON for malformed JSON requests; make the database path configurable for isolated tests; and test every endpoint rather than only startup and seed behavior.
+
+### Improved prompt used for the follow-up
+
+> Improve only `ai-version/app.js`; do not modify the hand-built root implementation or its database. Keep the existing SQLite schema, transactional seed-on-empty behavior, and five CRUD routes. Validate IDs as positive safe integers and return JSON 404 for invalid or unknown IDs. Reject missing/blank titles and invalid update bodies with JSON 400 responses; return JSON 400 for malformed JSON, and do not expose stack traces. Preserve parameterized SQL, database-generated IDs, boolean JSON values, and an empty-body 204 delete. Allow the AI database path to be overridden with `AI_TASK_DB_PATH`, then add isolated tests that verify seed count, read/create/update/delete, validation, invalid IDs, status codes, and response formats without touching the main database.
+
+The follow-up implementation now has those ID/body/error checks and a test-only database-path override. Its automated test exercises the CRUD cycle, three initial seeds, missing-title validation, invalid IDs, malformed JSON, and 204 deletion. `npm test` verifies this implementation alongside the hand-built API.
 
 ## Repository
 
