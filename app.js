@@ -1,45 +1,63 @@
 const express = require("express");
 const swaggerUi = require("swagger-ui-express");
 const swaggerDocument = require("./openapi.json");
-const { db, formatTask } = require("./db");
+const {
+    initDatabase,
+    getTasks,
+    getTaskById,
+    getStats,
+    checkHealth
+} = require("./db");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 
-function taskNotFound(res, id) {
+function taskNotFound(res) {
     return res.status(404).json({
-        error: `Task ${id} not found`
+        error: "Task not found"
     });
+}
+
+function parseTaskId(rawId) {
+    if (!/^\d+$/.test(rawId)) {
+        return null;
+    }
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id) || id < 1) {
+        return null;
+    }
+    return id;
 }
 
 app.get("/", (req, res) => {
     res.json({
         name: "Task API",
         version: "1.0",
-        endpoints: ["/tasks"]
+        endpoints: ["/tasks", "/stats", "/health", "/docs"]
     });
 });
 
-app.get("/health", (req, res) => {
-    res.json({ status: "ok" });
+app.get("/health", async (req, res) => {
+    try {
+        await checkHealth();
+        res.json({ status: "ok", database: "ok" });
+    } catch (error) {
+        console.error("Database health check failed:", error.message);
+        res.status(503).json({ status: "error", database: "unavailable" });
+    }
 });
 
-app.get("/tasks", (req, res) => {
+app.get("/tasks", async (req, res) => {
     const { search, done, sort } = req.query;
-    const conditions = [];
-    const parameters = [];
-    let query = "SELECT * FROM tasks";
+    const filters = {};
 
     if (search !== undefined) {
         if (typeof search !== "string") {
             return res.status(400).json({ error: "search must be a string" });
         }
-        if (search !== "") {
-            conditions.push("title LIKE ?");
-            parameters.push(`%${search}%`);
-        }
+        filters.search = search;
     }
 
     if (done !== undefined) {
@@ -48,38 +66,29 @@ app.get("/tasks", (req, res) => {
                 error: "done must be true, false, 1, or 0"
             });
         }
-        conditions.push("done = ?");
-        parameters.push(done === "true" || done === "1" ? 1 : 0);
+        filters.done = done === "true" || done === "1";
     }
 
-    if (conditions.length > 0) {
-        query += ` WHERE ${conditions.join(" AND ")}`;
+    if (sort !== undefined) {
+        filters.sort = sort;
     }
 
-    if (sort === "title" || sort === "asc") {
-        query += " ORDER BY title ASC";
-    } else if (sort === "desc") {
-        query += " ORDER BY title DESC";
-    } else {
-        query += " ORDER BY id ASC";
-    }
-
-    const rows = db.prepare(query).all(...parameters);
-    res.json(rows.map(formatTask));
+    const tasks = await getTasks(filters);
+    res.json(tasks);
 });
 
-app.get("/tasks/:id", (req, res) => {
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id < 1) {
-        return taskNotFound(res, req.params.id);
+app.get("/tasks/:id", async (req, res) => {
+    const id = parseTaskId(req.params.id);
+    if (id === null) {
+        return taskNotFound(res);
     }
 
-    const task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+    const task = await getTaskById(id);
     if (!task) {
-        return taskNotFound(res, req.params.id);
+        return taskNotFound(res);
     }
 
-    res.json(formatTask(task));
+    res.json(task);
 });
 
 app.post("/tasks", (req, res) => {
@@ -155,21 +164,9 @@ app.delete("/tasks/:id", (req, res) => {
     res.status(204).send();
 });
 
-app.get("/stats", (req, res) => {
-    const total = db.prepare("SELECT COUNT(*) AS count FROM tasks").get().count;
-    const completed = db.prepare(
-        "SELECT COUNT(*) AS count FROM tasks WHERE done = 1"
-    ).get().count;
-    const pending = db.prepare(
-        "SELECT COUNT(*) AS count FROM tasks WHERE done = 0"
-    ).get().count;
-
-    res.json({
-        total,
-        completed,
-        pending,
-        remaining: pending
-    });
+app.get("/stats", async (req, res) => {
+    const stats = await getStats();
+    res.json(stats);
 });
 
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));

@@ -56,6 +56,62 @@ async function initDatabase() {
     }
 }
 
+async function getTasks({ search, done, sort } = {}) {
+    const conditions = [];
+    const parameters = [];
+    let query = "SELECT id, title, done FROM tasks";
+
+    if (search !== undefined && search !== "") {
+        parameters.push(`%${search}%`);
+        conditions.push(`title ILIKE $${parameters.length}`);
+    }
+
+    if (done !== undefined) {
+        parameters.push(done);
+        conditions.push(`done = $${parameters.length}`);
+    }
+
+    if (conditions.length > 0) {
+        query += ` WHERE ${conditions.join(" AND ")}`;
+    }
+
+    if (sort === "title" || sort === "asc") {
+        query += " ORDER BY title ASC";
+    } else if (sort === "desc") {
+        query += " ORDER BY title DESC";
+    } else {
+        query += " ORDER BY id ASC";
+    }
+
+    const { rows } = await pool.query(query, parameters);
+    return rows;
+}
+
+async function getTaskById(id) {
+    const { rows } = await pool.query(
+        "SELECT id, title, done FROM tasks WHERE id = $1",
+        [id]
+    );
+    return rows[0] || null;
+}
+
+async function getStats() {
+    const { rows } = await pool.query(`
+        SELECT
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE done = TRUE)::int AS completed,
+            COUNT(*) FILTER (WHERE done = FALSE)::int AS pending
+        FROM tasks
+    `);
+    const stats = rows[0];
+    return {
+        total: stats.total,
+        completed: stats.completed,
+        pending: stats.pending,
+        remaining: stats.pending
+    };
+}
+
 async function checkHealth() {
     await pool.query("SELECT 1");
 }
@@ -67,6 +123,9 @@ async function closeDatabase() {
 module.exports = {
     pool,
     initDatabase,
+    getTasks,
+    getTaskById,
+    getStats,
     checkHealth,
     closeDatabase
 };
