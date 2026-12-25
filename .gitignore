@@ -2,4 +2,8 @@ node_modules/
 .env
 *.db
 *.db-journal
-tasks.db
+*.db-shm
+*.db-wal
+tasks.db
+database/tasks.db
+ai-version/tasks.db
